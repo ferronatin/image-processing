@@ -1,0 +1,38 @@
+name: Build APK
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - name: Extrair projeto
+        run: |
+          ZIP=$(ls *.zip | head -1)
+          mkdir -p ../app && unzip -q -o "$ZIP" -d ../app
+      - name: Ferramentas oficiais do Android
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" >/dev/null
+          mkdir -p ../toolchain/android-35 ../deliverables
+          cp "$ANDROID_HOME/platforms/android-35/android.jar" ../toolchain/android-35/android.jar
+          ln -s "$ANDROID_HOME/build-tools/35.0.0" ../toolchain/android-15
+          curl -sSL -o ../toolchain/ecj.jar https://repo1.maven.org/maven2/org/eclipse/jdt/ecj/3.37.0/ecj-3.37.0.jar
+      - name: Compilar, assinar e testar
+        working-directory: ../app
+        run: |
+          bash build.sh
+          mkdir -p build/pure && javac -nowarn -encoding UTF-8 -cp build/classes.jar -d build/pure tests/*.java
+          for t in EngineTest CameraMathTest PreviewGeometryTest FocusGeometryTest FrostBlurTest CaptureCadenceTest PortraitBlurTest; do java -cp build/pure:build/classes.jar $t | tee -a ../report.txt; done
+      - name: Publicar o APK em Releases
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          cp ../deliverables/*.apk .
+          V=$(grep -o 'versionName="[^"]*"' ../app/AndroidManifest.xml | cut -d'"' -f2)
+          { echo "Testes:"; echo '```'; cat ../report.txt; echo '```'; } > notes.md
+          gh release create "v$V-build${{ github.run_number }}" ImageProcessing-*.apk --title "Image Processing $V (build ${{ github.run_number }})" --notes-file notes.md
